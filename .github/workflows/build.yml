@@ -5,14 +5,16 @@ on:
     branches: ["**"]
     tags: ["v*"]
   pull_request:
-  pull_request_target:
-    types: [closed]
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      merge_sha:
+        description: "Optional full SHA of a merged PR to publish from main"
+        required: false
+        type: string
 
 # Serialize version selection through publication, including closely spaced merges.
 concurrency:
-  group: ${{ (github.event_name == 'pull_request_target' || startsWith(github.ref, 'refs/tags/v')) && 'plugin-releases' || github.run_id }}
+  group: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && 'plugin-releases' || github.run_id }}
   queue: max
 
 permissions:
@@ -20,27 +22,51 @@ permissions:
 
 jobs:
   build:
-    if: github.event_name != 'pull_request_target' || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       commit: ${{ steps.version.outputs.commit }}
     steps:
       - uses: actions/checkout@v5
         with:
-          # Only check out the merged commit, never the PR head on pull_request_target.
-          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.merge_commit_sha || github.sha }}
-          fetch-depth: ${{ github.event_name == 'pull_request_target' && '0' || '1' }}
+          fetch-depth: ${{ github.ref == 'refs/heads/main' && '0' || '1' }}
           persist-credentials: false
 
       - name: Choose release version
         id: version
-        if: github.event_name == 'pull_request_target' || startsWith(github.ref, 'refs/tags/v')
+        if: >-
+          (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) ||
+          (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.merge_sha != '')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_SHA: ${{ inputs.merge_sha }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             tag="$GITHUB_REF_NAME"
           else
+            sha="${MERGE_SHA:-$GITHUB_SHA}"
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$sha" HEAD || exit 1
+            # Match the final SHA for merge, squash and rebase, independent of commit messages.
+            for delay in 0 5 15; do
+              sleep "$delay"
+              if prs=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/pulls"); then
+                pr=$(jq -r --arg sha "$sha" 'map(select(.base.ref == "main" and .merged_at != null and .merge_commit_sha == $sha)) | first | .number // empty' <<< "$prs")
+                if [[ -n "$pr" ]]; then break; fi
+              elif [[ "$delay" == 15 ]]; then
+                exit 1
+              fi
+            done
+            if [[ -z "$pr" ]]; then
+              echo "No merged PR for $sha on main"
+              if [[ -n "$MERGE_SHA" ]]; then exit 1; fi
+              exit 0
+            fi
+            echo "Publishing PR #$pr at $sha"
+            git checkout --detach "$sha"
             tag=$(bash .github/release-tag.sh)
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
