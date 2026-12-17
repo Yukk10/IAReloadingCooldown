@@ -111,8 +111,24 @@ jobs:
           TAG: ${{ needs.build.outputs.tag }}
           COMMIT: ${{ needs.build.outputs.commit }}
         run: |
+          set -euo pipefail
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/*.jar --clobber -R "$GITHUB_REPOSITORY"
-          else
-            gh release create "$TAG" dist/*.jar --target "$COMMIT" --generate-notes -R "$GITHUB_REPOSITORY"
+            for file in dist/*.jar; do
+              assets=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+              if ! grep -Fxq "$(basename "$file")" <<< "$assets"; then
+                gh release upload "$TAG" "$file" -R "$GITHUB_REPOSITORY"
+              fi
+            done
+            exit 0
           fi
+
+          # Pin the tag separately so release creation never retargets a historical commit.
+          if [[ "$GITHUB_REF" != "refs/tags/$TAG" ]]; then
+            refs="repos/$GITHUB_REPOSITORY/git/refs"
+            if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --silent; then
+              gh api "$refs" -f ref="refs/tags/$TAG" -f sha="$COMMIT" --silent
+            fi
+            actual=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+            [[ "$actual" == "$COMMIT" ]] || { echo "Tag $TAG points to another commit"; exit 1; }
+          fi
+          gh release create "$TAG" dist/*.jar --verify-tag --generate-notes -R "$GITHUB_REPOSITORY"
