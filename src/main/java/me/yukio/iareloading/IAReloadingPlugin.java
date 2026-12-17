@@ -86,7 +86,7 @@ public final class IAReloadingPlugin extends JavaPlugin {
                 gate.clearCache();
                 cooldowns.onRegistryChanged(fresh);
                 int newly = listenerGate.wrap(itemsAdder());
-                otherCrafts.refresh(itemsAdder(), getLogger());
+                otherCrafts.refresh(itemsAdder(), getLogger(), getConfig().getStringList("hidden-recipes"));
                 String msg = "RELOADING-предметов: " + fresh.size() + ", обработчиков ItemsAdder под контролем: "
                         + listenerGate.wrappedCount() + (newly > 0 ? " (+" + newly + ")" : "");
                 getLogger().info(msg);

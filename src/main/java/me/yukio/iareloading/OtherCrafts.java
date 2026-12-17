@@ -1,7 +1,9 @@
 package me.yukio.iareloading;
 
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
 
@@ -9,7 +11,9 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -25,10 +29,12 @@ final class OtherCrafts {
         }
     }
 
-    void refresh(Plugin ia, Logger log) {
+    void refresh(Plugin ia, Logger log, List<String> hiddenRecipes) {
         if (ia == null || !ia.isEnabled()) return;
         try {
-            install(ia.getClass().getClassLoader());
+            Set<String> hidden = new HashSet<>();
+            for (String id : hiddenRecipes) hidden.add(id.strip().toLowerCase(Locale.ROOT));
+            install(ia.getClass().getClassLoader(), hidden);
         } catch (ReflectiveOperationException | LinkageError | RuntimeException ex) {
             log.log(Level.WARNING, "Не удалось добавить «Другие крафты» в /ia. "
                     + "Проверьте совместимость с ItemsAdder 5.0.0-beta-8.", ex);
@@ -36,7 +42,7 @@ final class OtherCrafts {
     }
 
     @SuppressWarnings("unchecked")
-    private void install(ClassLoader loader) throws ReflectiveOperationException {
+    private void install(ClassLoader loader, Set<String> hidden) throws ReflectiveOperationException {
         var api = loader.loadClass("dev.lone.itemsadder.api.ItemsAdder");
         if (!Boolean.TRUE.equals(api.getMethod("areItemsLoaded").invoke(null))) return;
 
@@ -45,7 +51,10 @@ final class OtherCrafts {
         var entryType = loader.loadClass("itemsadder.m.ajd");
         var stackType = loader.loadClass("itemsadder.m.xo");
         var recipeType = loader.loadClass("itemsadder.m.aeh");
-        var craftingType = loader.loadClass("itemsadder.m.aeu");
+        var cookingType = loader.loadClass("itemsadder.m.aep");
+        var machine = cookingType.getMethod("Kj");
+        // В beta-8 JV() принимает рецепты верстака (aeu) и готовки (aep).
+        var craftingOrCooking = recipeType.getMethod("JV");
         Object core = coreType.getMethod("r").invoke(null);
         Object gui = coreType.getField("bB").get(core);
         Object menu = gui.getClass().getField("aJX").get(gui);
@@ -63,12 +72,15 @@ final class OtherCrafts {
         var covered = new HashSet<Object>();
         for (Object category : ordered) covered.addAll((List<?>) entries.invoke(category));
 
-        Component title = Component.text("Другие крафты");
+        Component title = Component.text("Другие крафты").decoration(TextDecoration.ITALIC, false);
         Object category = categoryType.getConstructor(String.class, String.class, String.class,
                 menuType, ItemStack.class, Component.class, Component.class, String.class, String.class)
                 .newInstance(ID, null, null, menu, new ItemStack(Material.CRAFTING_TABLE),
                         title, title, "CRAFTING_TABLE", null);
         categoryType.getMethod("cc", int.class).invoke(category, -1);
+        // IA оборачивает название в свой компонент. Отключаем курсив и на корневом уровне.
+        ItemStack categoryIcon = (ItemStack) categoryType.getMethod("LZ").invoke(category);
+        categoryIcon.editMeta(meta -> meta.displayName(title));
         var add = categoryType.getMethod("a", String.class, entryType);
         var stack = stackType.getConstructor(loader.loadClass("itemsadder.m.cao"),
                 String.class, String.class, Material.class);
@@ -78,15 +90,46 @@ final class OtherCrafts {
         var result = recipeType.getMethod("getResultItemStackCopy");
         var hasIngredients = recipeType.getMethod("JU");
         var namespacedId = stackType.getMethod("getNamespacedID");
-        var vanilla = new LinkedHashMap<Material, ArrayList<Object>>();
+        var recipeKey = recipeType.getMethod("getNamespacedKey");
+        var excluded = new HashSet<Object>();
+        var recipes = new ArrayList<>();
         for (Object recipe : (List<?>) api.getMethod("getAllRecipes").invoke(null)) {
-            if (!craftingType.isInstance(recipe) || !(boolean) hasIngredients.invoke(recipe)) continue;
+            if (!(boolean) craftingOrCooking.invoke(recipe) || !(boolean) hasIngredients.invoke(recipe)) continue;
+            recipes.add(recipe);
+            if (hidden.isEmpty()) continue;
+            var key = (NamespacedKey) recipeKey.invoke(recipe);
+            if (key == null) continue;
+            String id = key.getKey();
+            if (cookingType.isInstance(recipe)) {
+                // IA регистрирует leather_cooked как furnace_leather_cooked и т.д.
+                String prefix = ((Material) machine.invoke(recipe)).name().toLowerCase(Locale.ROOT) + "_";
+                if (id.startsWith(prefix)) id = id.substring(prefix.length());
+            }
+            if (hidden.contains(id) || hidden.contains(key.getNamespace() + ":" + id)) {
+                excluded.add(recipe);
+            }
+        }
+        var vanilla = new LinkedHashMap<Material, ArrayList<Object>>();
+        for (Object recipe : recipes) {
+            if (excluded.contains(recipe)) continue;
             Object custom = customResult.invoke(recipe);
             if (custom != null) {
                 // Сохраняем ограничения видимости и клика, заданные автором предмета.
                 String id = (String) namespacedId.invoke(custom);
                 Object existing = catalog.get(id);
-                if (existing != null && covered.add(existing)) add.invoke(category, id, existing);
+                if (existing == null || !covered.add(existing)) continue;
+                if (!excluded.isEmpty() && pages.get(existing) instanceof List<?> original) {
+                    // У каталога IA общие кнопки. Фильтруем только локальную копию для этой категории.
+                    var visible = new ArrayList<>(original);
+                    if (visible.removeAll(excluded)) {
+                        if (visible.isEmpty()) continue;
+                        var disabled = entryType.getDeclaredField("aJC");
+                        disabled.setAccessible(true);
+                        existing = entry.newInstance(gui, menu, custom, !disabled.getBoolean(existing));
+                        pages.set(existing, visible);
+                    }
+                }
+                add.invoke(category, id, existing);
                 continue;
             }
 

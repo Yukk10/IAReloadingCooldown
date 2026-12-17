@@ -19,5 +19,14 @@ content-folders:
 # Сохранять перезарядку при выходе с сервера / рестарте (хранится в данных игрока)
 persist: true
 
+# Рецепты, скрытые только в /ia → «Другие крафты». Указывайте ID рецепта из YAML ItemsAdder.
+# Короткий ID действует во всех пространствах имён. Пример заполненного списка:
+# hidden-recipes:
+#   - bell_craft1
+#   - leather_cooked
+#   - "my_pack:weathered_copper1"
+# После изменения выполните /iareloading reload.
+hidden-recipes: []
+
 # Подробные логи
 debug: false
