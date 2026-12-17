@@ -26,6 +26,7 @@ public final class IAReloadingPlugin extends JavaPlugin {
     private UseGate gate;
     private ListenerGate listenerGate;
     private final AtomicInteger scanGeneration = new AtomicInteger();
+    private final OtherCrafts otherCrafts = new OtherCrafts();
 
     private boolean debug;
     private boolean persist;
@@ -51,6 +52,7 @@ public final class IAReloadingPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        otherCrafts.remove();
         if (listenerGate != null) listenerGate.unwrapAll();
         if (gate != null) gate.clearCache();
         if (cooldowns != null) cooldowns.shutdown();
@@ -84,6 +86,7 @@ public final class IAReloadingPlugin extends JavaPlugin {
                 gate.clearCache();
                 cooldowns.onRegistryChanged(fresh);
                 int newly = listenerGate.wrap(itemsAdder());
+                otherCrafts.refresh(itemsAdder(), getLogger());
                 String msg = "RELOADING-предметов: " + fresh.size() + ", обработчиков ItemsAdder под контролем: "
                         + listenerGate.wrappedCount() + (newly > 0 ? " (+" + newly + ")" : "");
                 getLogger().info(msg);
