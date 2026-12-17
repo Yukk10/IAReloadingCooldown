@@ -91,6 +91,7 @@ final class OtherCrafts {
         var hasIngredients = recipeType.getMethod("JU");
         var namespacedId = stackType.getMethod("getNamespacedID");
         var recipeKey = recipeType.getMethod("getNamespacedKey");
+        var sourcePath = recipeType.getField("aBm");
         var excluded = new HashSet<Object>();
         var recipes = new ArrayList<>();
         for (Object recipe : (List<?>) api.getMethod("getAllRecipes").invoke(null)) {
@@ -100,7 +101,12 @@ final class OtherCrafts {
             var key = (NamespacedKey) recipeKey.invoke(recipe);
             if (key == null) continue;
             String id = key.getKey();
-            if (cookingType.isInstance(recipe)) {
+            // aBm хранит путь секции YAML до добавления номера pattern или типа печи.
+            // Не отрезаем _0 у самого ID: это может быть частью имени рецепта.
+            String path = (String) sourcePath.get(recipe);
+            if (path != null && (path.startsWith("recipes.crafting_table.") || path.startsWith("recipes.cooking."))) {
+                id = path.substring(path.indexOf('.', "recipes.".length()) + 1).toLowerCase(Locale.ROOT);
+            } else if (cookingType.isInstance(recipe)) {
                 // IA регистрирует leather_cooked как furnace_leather_cooked и т.д.
                 String prefix = ((Material) machine.invoke(recipe)).name().toLowerCase(Locale.ROOT) + "_";
                 if (id.startsWith(prefix)) id = id.substring(prefix.length());
