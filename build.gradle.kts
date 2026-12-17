@@ -3,7 +3,6 @@ plugins {
 }
 
 group = "me.yukio"
-version = "1.0.2"
 
 repositories {
     mavenCentral()
